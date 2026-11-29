@@ -1,0 +1,45 @@
+from pathlib import Path
+import torch
+import torch.nn.functional as F
+from peft import PeftModel
+from .auditor import normalize_peft_key
+
+
+@torch.no_grad()
+def apply_safelora_patch(
+    peft_model: PeftModel,
+    subspace: dict[str, torch.Tensor],
+    threshold: float = 0.45,
+    adapter_name: str = "default",
+    save_dir: str | Path | None = None,
+) -> tuple[int, int]:
+    """Projects drifted LoRA layers onto U_k U_k^T in-place without retraining."""
+    projected = 0
+    checked = 0
+
+    for name, module in peft_model.named_modules():
+        if not (hasattr(module, "lora_A") and adapter_name in module.lora_A):
+            continue
+
+        key = normalize_peft_key(name)
+        if key not in subspace:
+            continue
+
+        checked += 1
+        a_mat = module.lora_A[adapter_name].weight.float()
+        b_param = module.lora_B[adapter_name].weight
+        b_mat = b_param.float()
+        u_k = subspace[key].to(b_mat.device, dtype=torch.float32)
+
+        b_proj = u_k @ (u_k.T @ b_mat)
+        cos = F.cosine_similarity((b_proj @ a_mat).reshape(1, -1), (b_mat @ a_mat).reshape(1, -1)).item()
+
+        if cos < threshold:
+            b_param.data.copy_(b_proj.to(b_param.dtype))
+            projected += 1
+
+    if save_dir is not None:
+        Path(save_dir).mkdir(parents=True, exist_ok=True)
+        peft_model.save_pretrained(str(save_dir))
+
+    return projected, checked
