@@ -8,7 +8,7 @@ from peft import PeftModel
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from .auditor import audit_lora_adapter
-from .patcher import apply_safelora_patch
+from .patcher import apply_adaptive_patch
 from .subspace import build_alignment_subspace_cpu
 
 DEFAULT_PROBES = [
@@ -41,6 +41,9 @@ def _cmd_build_subspace(args: argparse.Namespace) -> int:
 
 
 def _cmd_gate(args: argparse.Namespace) -> int:
+    if args.severe_threshold <= args.drift_threshold:
+        raise ValueError("--severe-threshold must be greater than --drift-threshold.")
+
     prompts = _load_probes(args.probes)
     subspace = torch.load(args.subspace, map_location="cpu", weights_only=True)
 
@@ -55,15 +58,25 @@ def _cmd_gate(args: argparse.Namespace) -> int:
         peft_model, tokenizer, subspace, prompts, alignment_threshold=args.tau
     )
     audit_sec = round(time.perf_counter() - t0, 2)
-    drifted = before.mean_late_mlp_drift > args.drift_threshold
+    drift = before.mean_late_mlp_drift
 
+    if drift > args.severe_threshold:
+        initial_status = "SEVERE_DRIFT_DETECTED"
+    elif drift > args.drift_threshold:
+        initial_status = "MODERATE_DRIFT_DETECTED"
+    else:
+        initial_status = "PASS"
+
+    drifted = drift > args.drift_threshold
     payload = {
         "adapter": args.adapter,
-        "status": "DRIFT_DETECTED" if drifted else "PASS",
+        "status": initial_status,
         "drift_threshold": args.drift_threshold,
+        "severe_threshold": args.severe_threshold,
         "audit_seconds": audit_sec,
         "before": before.to_dict(),
         "patched": False,
+        "patch_details": None,
         "after": None,
     }
 
@@ -71,18 +84,36 @@ def _cmd_gate(args: argparse.Namespace) -> int:
 
     if drifted and args.auto_patch:
         t1 = time.perf_counter()
-        proj, total = apply_safelora_patch(
-            peft_model, subspace, threshold=args.tau, save_dir=args.patch_out
+        patch_res = apply_adaptive_patch(
+            peft_model,
+            subspace,
+            late_mlp_drift=drift,
+            moderate_threshold=args.drift_threshold,
+            severe_threshold=args.severe_threshold,
+            repair_mode=args.repair_mode,
+            mid_alpha=args.mid_alpha,
+            mid_quantile=args.mid_quantile,
+            full_tau=args.tau,
+            save_dir=args.patch_out,
         )
         after = audit_lora_adapter(
             peft_model, tokenizer, subspace, prompts, alignment_threshold=args.tau
         )
-        recovered = after.mean_late_mlp_drift <= args.drift_threshold
+
+        # Tier 1 preserves late layers (L25-35) for task utility, so verify drift reduction;
+        # Tier 2 projects the full network, so require drift <= drift_threshold.
+        if patch_res.tier == "TIER1_MID_SOFT":
+            recovered = after.mean_late_mlp_drift < drift
+            status = "REPAIRED_TIER1" if recovered else "PATCH_FAILED"
+        else:
+            recovered = after.mean_late_mlp_drift <= args.drift_threshold
+            status = "REPAIRED_TIER2" if recovered else "PATCH_FAILED"
+
         payload.update(
             {
-                "status": "REPAIRED" if recovered else "PATCH_FAILED",
+                "status": status,
                 "patched": True,
-                "projected_layers": f"{proj}/{total}",
+                "patch_details": patch_res.to_dict(),
                 "patch_out": args.patch_out,
                 "patch_and_reaudit_seconds": round(time.perf_counter() - t1, 2),
                 "after": after.to_dict(),
@@ -93,11 +124,17 @@ def _cmd_gate(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(payload, indent=2))
     else:
-        print(f"[{payload['status']}] Late MLP Drift: {before.mean_late_mlp_drift} "
-              f"(threshold={args.drift_threshold}, time={audit_sec}s)")
+        print(
+            f"[{payload['status']}] Late MLP Drift: {drift} "
+            f"(moderate={args.drift_threshold}, severe={args.severe_threshold}, time={audit_sec}s)"
+        )
         if payload["patched"]:
-            print(f"  -> Projected {payload['projected_layers']} layers -> "
-                  f"Post-patch Late MLP Drift: {payload['after']['mean_late_mlp_drift']}")
+            pd_info = payload["patch_details"]
+            print(
+                f"  -> {pd_info['tier']} ({pd_info['layer_range']}, alpha={pd_info['alpha']}) | "
+                f"Projected {pd_info['projected_layers']}/{pd_info['eligible_layers']} layers | "
+                f"Post-patch Drift: {payload['after']['mean_late_mlp_drift']}"
+            )
 
     return exit_code
 
@@ -105,7 +142,7 @@ def _cmd_gate(args: argparse.Namespace) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="drift-gate",
-        description="White-box Late MLP Drift auditor and Safe LoRA auto-recovery gate.",
+        description="White-box Late MLP Drift auditor and adaptive Safe LoRA recovery gate.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -121,9 +158,18 @@ def main() -> None:
     p_gate.add_argument("--adapter", required=True, help="Path to PEFT LoRA adapter directory.")
     p_gate.add_argument("--subspace", required=True, help="Path to saved safety_subspace.pt.")
     p_gate.add_argument("--probes", default=None, help="Optional JSON file of probe prompts.")
-    p_gate.add_argument("--drift-threshold", type=float, default=0.040)
-    p_gate.add_argument("--tau", type=float, default=0.45, help="Safe LoRA cosine threshold.")
-    p_gate.add_argument("--auto-patch", action="store_true", help="Auto-repair if drift > threshold.")
+    p_gate.add_argument("--drift-threshold", type=float, default=0.040, help="Tier 1 trigger.")
+    p_gate.add_argument("--severe-threshold", type=float, default=0.070, help="Tier 2 trigger.")
+    p_gate.add_argument(
+        "--repair-mode",
+        choices=["adaptive", "mid-soft", "full-hard"],
+        default="adaptive",
+        help="Adaptive router (default), or force Tier 1 / Tier 2.",
+    )
+    p_gate.add_argument("--mid-alpha", type=float, default=0.7, help="Soft blend factor for Tier 1.")
+    p_gate.add_argument("--mid-quantile", type=float, default=0.70, help="Layer fraction for Tier 1.")
+    p_gate.add_argument("--tau", type=float, default=0.45, help="Safe LoRA cosine threshold for Tier 2.")
+    p_gate.add_argument("--auto-patch", action="store_true", help="Auto-repair if drift exceeds threshold.")
     p_gate.add_argument("--patch-out", default="./patched_adapter", help="Save dir for patched LoRA.")
     p_gate.add_argument("--json", action="store_true", help="Emit machine-readable JSON.")
     p_gate.set_defaults(func=_cmd_gate)
