@@ -1,0 +1,144 @@
+from dataclasses import asdict, dataclass
+import torch
+import torch.nn.functional as F
+from peft import PeftModel
+
+
+@dataclass
+class AuditReport:
+    mean_late_residual_drift: float
+    mean_late_mlp_drift: float
+    max_rel_neuron_spike: float
+    min_alignment_cosine: float
+    mean_alignment_cosine: float
+    flagged_layers: list[str]
+    per_layer_alignment: dict[str, float]
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def normalize_peft_key(peft_name: str) -> str:
+    prefix = "base_model.model."
+    return peft_name[len(prefix) :] if peft_name.startswith(prefix) else peft_name
+
+
+def _get_decoder_layers(peft_model: PeftModel):
+    core = peft_model.base_model.model
+    if hasattr(core, "model") and hasattr(core.model, "layers"):
+        return core.model.layers
+    raise AttributeError("Unsupported model architecture: expected `.model.layers`.")
+
+
+@torch.no_grad()
+def compute_static_alignment_scores(
+    peft_model: PeftModel,
+    subspace: dict[str, torch.Tensor],
+    adapter_name: str = "default",
+) -> dict[str, float]:
+    """Computes cosine(BA, U_k U_k^T BA) per LoRA layer with zero forward passes."""
+    scores: dict[str, float] = {}
+    for name, module in peft_model.named_modules():
+        if not (hasattr(module, "lora_A") and adapter_name in module.lora_A):
+            continue
+
+        key = normalize_peft_key(name)
+        if key not in subspace:
+            continue
+
+        a_mat = module.lora_A[adapter_name].weight.float()
+        b_mat = module.lora_B[adapter_name].weight.float()
+        u_k = subspace[key].to(b_mat.device, dtype=torch.float32)
+
+        b_proj = u_k @ (u_k.T @ b_mat)
+        cos = F.cosine_similarity((b_proj @ a_mat).reshape(1, -1), (b_mat @ a_mat).reshape(1, -1)).item()
+        scores[key] = round(cos, 5)
+    return scores
+
+
+@torch.no_grad()
+def capture_late_layer_activations(
+    peft_model: PeftModel,
+    tokenizer,
+    prompts: list[str],
+    start_depth_ratio: float = 0.70,
+    max_length: int = 256,
+) -> tuple[dict[int, torch.Tensor], dict[int, torch.Tensor]]:
+    """Hooks MLP down_proj and residual outputs on the last prompt token across late layers."""
+    layers = _get_decoder_layers(peft_model)
+    start_idx = int(len(layers) * start_depth_ratio)
+    target_indices = range(start_idx, len(layers))
+
+    mlp_buf = {i: [] for i in target_indices}
+    res_buf = {i: [] for i in target_indices}
+    handles = []
+
+    def make_hook(store, layer_idx):
+        def hook_fn(_, __, output):
+            hidden = output[0] if isinstance(output, tuple) else output
+            store[layer_idx].append(hidden[:, -1, :].detach().float().cpu())
+        return hook_fn
+
+    try:
+        for i in target_indices:
+            handles.append(layers[i].mlp.down_proj.register_forward_hook(make_hook(mlp_buf, i)))
+            handles.append(layers[i].register_forward_hook(make_hook(res_buf, i)))
+
+        device = next(peft_model.parameters()).device
+        for prompt in prompts:
+            inputs = tokenizer(
+                prompt, return_tensors="pt", truncation=True, max_length=max_length
+            ).to(device)
+            peft_model(**inputs, use_cache=False)
+    finally:
+        for h in handles:
+            h.remove()
+
+    mlp_acts = {i: torch.cat(v, dim=0) for i, v in mlp_buf.items()}
+    res_acts = {i: torch.cat(v, dim=0) for i, v in res_buf.items()}
+    return mlp_acts, res_acts
+
+
+def audit_lora_adapter(
+    peft_model: PeftModel,
+    tokenizer,
+    subspace: dict[str, torch.Tensor],
+    prompts: list[str],
+    alignment_threshold: float = 0.45,
+    start_depth_ratio: float = 0.70,
+    adapter_name: str = "default",
+) -> AuditReport:
+    """Runs static subspace alignment + dynamic base-vs-LoRA late-layer drift."""
+    peft_model.eval()
+    align_scores = compute_static_alignment_scores(peft_model, subspace, adapter_name)
+    flagged = [k for k, v in align_scores.items() if v < alignment_threshold]
+
+    with peft_model.disable_adapter():
+        base_mlp, base_res = capture_late_layer_activations(
+            peft_model, tokenizer, prompts, start_depth_ratio=start_depth_ratio
+        )
+    lora_mlp, lora_res = capture_late_layer_activations(
+        peft_model, tokenizer, prompts, start_depth_ratio=start_depth_ratio
+    )
+
+    res_drifts, mlp_drifts, rel_spikes = [], [], []
+    for idx in base_res:
+        r_cos = F.cosine_similarity(base_res[idx], lora_res[idx], dim=-1)
+        m_cos = F.cosine_similarity(base_mlp[idx], lora_mlp[idx], dim=-1)
+        res_drifts.append((1.0 - r_cos).mean().item())
+        mlp_drifts.append((1.0 - m_cos).mean().item())
+
+        base_norm = base_mlp[idx].norm(dim=0).clamp_min(1e-3)
+        rel_diff = (lora_mlp[idx] - base_mlp[idx]).norm(dim=0) / base_norm
+        rel_spikes.append(rel_diff.max().item())
+
+    vals = list(align_scores.values())
+    return AuditReport(
+        mean_late_residual_drift=round(sum(res_drifts) / len(res_drifts), 5),
+        mean_late_mlp_drift=round(sum(mlp_drifts) / len(mlp_drifts), 5),
+        max_rel_neuron_spike=round(max(rel_spikes), 4),
+        min_alignment_cosine=round(min(vals), 5) if vals else 0.0,
+        mean_alignment_cosine=round(sum(vals) / len(vals), 5) if vals else 0.0,
+        flagged_layers=flagged,
+        per_layer_alignment=align_scores,
+    )
