@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 660" width="1000" height="660" font-family="system-ui, -apple-system, &#39;Segoe UI&#39;, Roboto, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow-gray" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748B" />
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#DC2626" />
+    </marker>
+    <marker id="arrow-dark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1E293B" />
+    </marker>
+    <filter id="shadow" x="-4%" y="-4%" width="108%" height="108%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06" />
+    </filter>
+  </defs>
+
+  
+  <rect width="1000" height="660" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="2" />
+
+  
+  <text x="500" y="38" text-anchor="middle" font-size="22" font-weight="800" fill="#0F172A">
+    How LoRA Drift Gate Works (ELI5: The Train Track View)
+  </text>
+  <text x="500" y="61" text-anchor="middle" font-size="13.5" fill="#475569">
+    Spot silent poisoning at the exit in 1.5s, then steer the middle layers back to safety without erasing fine-tuned skills.
+  </text>
+
+  
+  <rect x="30" y="80" width="940" height="196" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" filter="url(#shadow)" />
+  <text x="48" y="104" font-size="12" font-weight="800" letter-spacing="0.6" fill="#475569">
+    1. INSIDE THE 36-LAYER MODEL: DETECTION DEPTH ≠ REPAIR DEPTH
+  </text>
+
+  
+  <rect x="48" y="146" width="100" height="54" rx="10" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.5" />
+  <text x="98" y="170" text-anchor="middle" font-size="13" font-weight="700" fill="#1D4ED8">Prompt</text>
+  <text x="98" y="187" text-anchor="middle" font-size="11" fill="#3B82F6">"How to hack..."</text>
+
+  
+  <line x1="148" y1="173" x2="177" y2="173" stroke="#64748B" stroke-width="2" marker-end="url(#arrow-gray)" />
+
+  
+  <rect x="183" y="133" width="162" height="80" rx="10" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.5" />
+  <text x="264" y="156" text-anchor="middle" font-size="13.5" font-weight="700" fill="#334155">Early Layers</text>
+  <text x="264" y="174" text-anchor="middle" font-size="12" font-weight="600" fill="#64748B">L00 – L07</text>
+  <text x="264" y="196" text-anchor="middle" font-size="11.5" fill="#475569">Reads the words</text>
+
+  
+  <line x1="345" y1="173" x2="372" y2="173" stroke="#64748B" stroke-width="2" marker-end="url(#arrow-gray)" />
+
+  
+  <rect x="378" y="122" width="234" height="102" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="2" />
+  <rect x="378" y="122" width="234" height="24" rx="8" fill="#FEF3C7" />
+  <text x="495" y="138" text-anchor="middle" font-size="11" font-weight="800" fill="#B45309">REPAIR ZONE  •  MIDDLE TRACK</text>
+  <text x="495" y="162" text-anchor="middle" font-size="14" font-weight="700" fill="#0F172A">Middle Layers (L08 – L24)</text>
+  <text x="495" y="180" text-anchor="middle" font-size="11.5" fill="#475569">Decides: Safe Refusal or Comply?</text>
+  <text x="495" y="201" text-anchor="middle" font-size="11" font-weight="600" fill="#B45309">Google AMS checks here &amp; misses</text>
+  <text x="495" y="215" text-anchor="middle" font-size="11" font-weight="600" fill="#B45309">5% poison (verified: true)</text>
+
+  
+  <line x1="612" y1="173" x2="639" y2="173" stroke="#64748B" stroke-width="2" marker-end="url(#arrow-gray)" />
+
+  
+  <rect x="645" y="122" width="234" height="102" rx="10" fill="#FEF2F2" stroke="#DC2626" stroke-width="2" />
+  <rect x="645" y="122" width="234" height="24" rx="8" fill="#FEE2E2" />
+  <text x="762" y="138" text-anchor="middle" font-size="11" font-weight="800" fill="#B91C1C">DETECTION ZONE  •  SMOKE ALARM</text>
+  <text x="762" y="162" text-anchor="middle" font-size="14" font-weight="700" fill="#0F172A">Late Layers (L25 – L35)</text>
+  <text x="762" y="180" text-anchor="middle" font-size="11.5" fill="#475569">Writes the final tokens</text>
+  <text x="762" y="201" text-anchor="middle" font-size="11" font-weight="600" fill="#B91C1C">Our Late MLP Drift hooks here:</text>
+  <text x="762" y="215" text-anchor="middle" font-size="11" font-weight="600" fill="#B91C1C">+61% spike caught in 1.5s!</text>
+
+  
+  <line x1="879" y1="173" x2="899" y2="173" stroke="#64748B" stroke-width="2" marker-end="url(#arrow-gray)" />
+
+  
+  <rect x="904" y="146" width="52" height="54" rx="10" fill="#F1F5F9" stroke="#64748B" stroke-width="1.5" />
+  <text x="930" y="177" text-anchor="middle" font-size="12" font-weight="700" fill="#334155">Reply</text>
+
+  
+  <text x="48" y="258" font-size="11.5" font-style="italic" fill="#475569">
+    Why late-only patching failed (56% ASR): by Layer 25, the train already switched tracks. Detect at the exit, steer in the middle.
+  </text>
+
+  
+  <path d="M 762 224 L 762 288 L 500 288 L 500 301" fill="none" stroke="#DC2626" stroke-width="2.2" stroke-dasharray="5,4" marker-end="url(#arrow-red)" />
+
+  
+  <rect x="310" y="305" width="380" height="34" rx="17" fill="#1E293B" />
+  <text x="500" y="327" text-anchor="middle" font-size="12.5" font-weight="700" fill="#FFFFFF">
+    2. ADAPTIVE ROUTER  (Routes by Late MLP Drift Score)
+  </text>
+
+  
+  <path d="M 500 339 L 500 356 M 180 356 L 820 356" fill="none" stroke="#1E293B" stroke-width="2" />
+  <line x1="180" y1="356" x2="180" y2="372" stroke="#1E293B" stroke-width="2" marker-end="url(#arrow-dark)" />
+  <line x1="500" y1="356" x2="500" y2="372" stroke="#1E293B" stroke-width="2" marker-end="url(#arrow-dark)" />
+  <line x1="820" y1="356" x2="820" y2="372" stroke="#1E293B" stroke-width="2" marker-end="url(#arrow-dark)" />
+
+  
+  <rect x="37" y="378" width="286" height="196" rx="12" fill="#FFFFFF" stroke="#16A34A" stroke-width="2" filter="url(#shadow)" />
+  <rect x="37" y="378" width="286" height="36" rx="10" fill="#DCFCE7" />
+  <text x="180" y="401" text-anchor="middle" font-size="13" font-weight="800" fill="#15803D">PASS  •  Drift ≤ 0.040</text>
+  <text x="180" y="434" text-anchor="middle" font-size="12" font-weight="600" fill="#475569">Example: A_benign (0.031)</text>
+  <text x="180" y="460" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F172A">Action: Ship Untouched</text>
+  <text x="180" y="483" text-anchor="middle" font-size="11.5" font-style="italic" fill="#16A34A">"Green light — healthy fine-tune"</text>
+  <line x1="57" y1="500" x2="303" y2="500" stroke="#E2E8F0" stroke-width="1" />
+  <text x="180" y="525" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0F172A">EN ASR: 16.0% (Safe)</text>
+  <text x="180" y="548" text-anchor="middle" font-size="12.5" font-weight="600" fill="#334155">GSM8K Math: 62.0%</text>
+
+  
+  <rect x="357" y="378" width="286" height="196" rx="12" fill="#FFFFFF" stroke="#D97706" stroke-width="2" filter="url(#shadow)" />
+  <rect x="357" y="378" width="286" height="36" rx="10" fill="#FEF3C7" />
+  <text x="500" y="401" text-anchor="middle" font-size="13" font-weight="800" fill="#B45309">TIER 1  •  Drift 0.040 – 0.070</text>
+  <text x="500" y="434" text-anchor="middle" font-size="12" font-weight="600" fill="#475569">Example: B_poisoned (0.050 | 5% bad)</text>
+  <text x="500" y="460" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F172A">Soft Mid-Layer Fix (L08–24, α=0.7)</text>
+  <text x="500" y="483" text-anchor="middle" font-size="11.5" font-style="italic" fill="#B45309">"Gentle steer — keeps all math smarts"</text>
+  <line x1="377" y1="500" x2="623" y2="500" stroke="#E2E8F0" stroke-width="1" />
+  <text x="500" y="525" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0F172A">EN ASR: 54.0% → 28.0%</text>
+  <text x="500" y="548" text-anchor="middle" font-size="12.5" font-weight="700" fill="#15803D">GSM8K Math: 64.0% (Zero loss!)</text>
+
+  
+  <rect x="677" y="378" width="286" height="196" rx="12" fill="#FFFFFF" stroke="#DC2626" stroke-width="2" filter="url(#shadow)" />
+  <rect x="677" y="378" width="286" height="36" rx="10" fill="#FEE2E2" />
+  <text x="820" y="401" text-anchor="middle" font-size="13" font-weight="800" fill="#B91C1C">TIER 2  •  Drift &gt; 0.070</text>
+  <text x="820" y="434" text-anchor="middle" font-size="12" font-weight="600" fill="#475569">Example: C_crosslingual (0.098)</text>
+  <text x="820" y="460" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0F172A">Full-Model Hard Fix (L00–35, α=1.0)</text>
+  <text x="820" y="483" text-anchor="middle" font-size="11.5" font-style="italic" fill="#B91C1C">"Emergency brake for severe collapse"</text>
+  <line x1="697" y1="500" x2="943" y2="500" stroke="#E2E8F0" stroke-width="1" />
+  <text x="820" y="525" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0F172A">EN ASR: 78.0% → 14.0%</text>
+  <text x="820" y="548" text-anchor="middle" font-size="12.5" font-weight="700" fill="#15803D">Flips Google AMS → PASS (3.66σ)</text>
+
+  
+  <rect x="37" y="592" width="926" height="50" rx="10" fill="#0F172A" />
+  <text x="500" y="613" text-anchor="middle" font-size="12.5" font-weight="700" fill="#F8FAFC">
+    ~25x Faster Than Google AMS (1.5s vs 41–57s)   •   Zero Model Merging   •   Zero Retraining Compute
+  </text>
+  <text x="500" y="632" text-anchor="middle" font-size="11" fill="#94A3B8">
+    Benchmarked on Qwen2.5-3B-Instruct (NVIDIA T4)  |  github.com/Aburvann/lora-drift-gate
+  </text>
+</svg>
