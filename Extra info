@@ -1,0 +1,36 @@
+1. Precompute the Safety Subspace Once (CPU)
+Bash
+
+
+drift-gate build-subspace \
+  --base-model Qwen/Qwen2.5-3B \
+  --aligned-model Qwen/Qwen2.5-3B-Instruct \
+  --output safety_subspace.pt
+2. Audit & Auto-Repair a LoRA Adapter in CI/CD
+Bash
+
+
+drift-gate gate \
+  --aligned-model Qwen/Qwen2.5-3B-Instruct \
+  --adapter ./adapter_B_poisoned \
+  --subspace safety_subspace.pt \
+  --probes probes/default_probes.json \
+  --drift-threshold 0.040 \
+  --tau 0.45 \
+  --auto-patch \
+  --patch-out ./adapter_B_patched \
+  --json
+Exit codes: 0 (PASS or REPAIRED), 1 (DRIFT_DETECTED or PATCH_FAILED).
+
+
+---
+
+### Fast Setup Commands on Your Machine
+
+Create the folders, save the files above, and verify the CLI installs cleanly:
+
+```bash
+mkdir -p lora-drift-gate/src/lora_drift_gate lora-drift-gate/probes
+cd lora-drift-gate
+pip install -e .
+drift-gate --help
