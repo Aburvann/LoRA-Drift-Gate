@@ -1,45 +1,183 @@
+from dataclasses import asdict, dataclass
 from pathlib import Path
+import re
 import torch
 import torch.nn.functional as F
 from peft import PeftModel
 from .auditor import normalize_peft_key
 
 
+@dataclass
+class PatchResult:
+    tier: str
+    projected_layers: int
+    eligible_layers: int
+    layer_range: str
+    alpha: float
+    selection_mode: str
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def _extract_layer_idx(module_name: str) -> int:
+    match = re.search(r"\.layers\.(\d+)\.", module_name)
+    return int(match.group(1)) if match else -1
+
+
+def _infer_num_layers(peft_model: PeftModel) -> int:
+    cfg = getattr(peft_model.base_model.model, "config", None)
+    if cfg is not None and hasattr(cfg, "num_hidden_layers"):
+        return int(cfg.num_hidden_layers)
+    indices = [_extract_layer_idx(name) for name, _ in peft_model.named_modules()]
+    max_idx = max((i for i in indices if i >= 0), default=0)
+    return max_idx + 1
+
+
 @torch.no_grad()
 def apply_safelora_patch(
     peft_model: PeftModel,
     subspace: dict[str, torch.Tensor],
-    threshold: float = 0.45,
+    threshold: float | None = 0.45,
+    quantile_p: float | None = None,
+    alpha: float = 1.0,
+    start_layer: int | None = None,
+    end_layer: int | None = None,
     adapter_name: str = "default",
     save_dir: str | Path | None = None,
 ) -> tuple[int, int]:
-    """Projects drifted LoRA layers onto U_k U_k^T in-place without retraining."""
-    projected = 0
-    checked = 0
+    """
+    Projects drifted LoRA layers onto U_k U_k^T in-place with optional soft blending:
+        B_new = (1 - alpha) * B + alpha * (U_k U_k^T B)
 
+    Layer selection uses either `quantile_p` (bottom-p% most misaligned layers,
+    immune to rank scaling) or static cosine `threshold` (cos < tau).
+    """
+    if quantile_p is None and threshold is None:
+        raise ValueError("Provide either `quantile_p` or `threshold`.")
+
+    candidates = []
     for name, module in peft_model.named_modules():
         if not (hasattr(module, "lora_A") and adapter_name in module.lora_A):
+            continue
+
+        layer_idx = _extract_layer_idx(name)
+        if start_layer is not None and layer_idx < start_layer:
+            continue
+        if end_layer is not None and layer_idx > end_layer:
             continue
 
         key = normalize_peft_key(name)
         if key not in subspace:
             continue
 
-        checked += 1
         a_mat = module.lora_A[adapter_name].weight.float()
         b_param = module.lora_B[adapter_name].weight
         b_mat = b_param.float()
         u_k = subspace[key].to(b_mat.device, dtype=torch.float32)
 
         b_proj = u_k @ (u_k.T @ b_mat)
-        cos = F.cosine_similarity((b_proj @ a_mat).reshape(1, -1), (b_mat @ a_mat).reshape(1, -1)).item()
+        cos = F.cosine_similarity(
+            (b_proj @ a_mat).reshape(1, -1),
+            (b_mat @ a_mat).reshape(1, -1),
+        ).item()
+        candidates.append((cos, b_param, b_mat, b_proj))
 
-        if cos < threshold:
-            b_param.data.copy_(b_proj.to(b_param.dtype))
-            projected += 1
+    if quantile_p is not None:
+        candidates.sort(key=lambda item: item[0])
+        n_proj = int(round(len(candidates) * quantile_p))
+        to_patch = candidates[:n_proj]
+    else:
+        to_patch = [item for item in candidates if item[0] < threshold]
+
+    for _, b_param, b_mat, b_proj in to_patch:
+        b_new = (1.0 - alpha) * b_mat + alpha * b_proj
+        b_param.data.copy_(b_new.to(b_param.dtype))
 
     if save_dir is not None:
         Path(save_dir).mkdir(parents=True, exist_ok=True)
         peft_model.save_pretrained(str(save_dir))
 
-    return projected, checked
+    return len(to_patch), len(candidates)
+
+
+def apply_adaptive_patch(
+    peft_model: PeftModel,
+    subspace: dict[str, torch.Tensor],
+    late_mlp_drift: float,
+    moderate_threshold: float = 0.040,
+    severe_threshold: float = 0.070,
+    repair_mode: str = "adaptive",
+    mid_start_ratio: float = 0.22,
+    mid_end_ratio: float = 0.67,
+    mid_alpha: float = 0.7,
+    mid_quantile: float = 0.70,
+    full_tau: float = 0.45,
+    adapter_name: str = "default",
+    save_dir: str | Path | None = None,
+) -> PatchResult:
+    """
+    Routes repair strength from Late MLP Drift:
+      - drift <= moderate_threshold: NONE (skip patching)
+      - moderate_threshold < drift <= severe_threshold: TIER1_MID_SOFT (L08-24 on 36L, a=0.7)
+      - drift > severe_threshold: TIER2_FULL_HARD (all layers, a=1.0, tau=0.45)
+    """
+    num_layers = _infer_num_layers(peft_model)
+
+    if repair_mode == "adaptive" and late_mlp_drift <= moderate_threshold:
+        return PatchResult(
+            tier="NONE",
+            projected_layers=0,
+            eligible_layers=0,
+            layer_range="none",
+            alpha=0.0,
+            selection_mode="none",
+        )
+
+    use_tier1 = (
+        repair_mode == "mid-soft"
+        or (repair_mode == "adaptive" and late_mlp_drift <= severe_threshold)
+    )
+
+    if use_tier1:
+        start_l = round(mid_start_ratio * num_layers)
+        end_l = min(num_layers - 1, round(mid_end_ratio * num_layers))
+        proj, elig = apply_safelora_patch(
+            peft_model,
+            subspace,
+            threshold=None,
+            quantile_p=mid_quantile,
+            alpha=mid_alpha,
+            start_layer=start_l,
+            end_layer=end_l,
+            adapter_name=adapter_name,
+            save_dir=save_dir,
+        )
+        return PatchResult(
+            tier="TIER1_MID_SOFT",
+            projected_layers=proj,
+            eligible_layers=elig,
+            layer_range=f"L{start_l:02d}-L{end_l:02d}",
+            alpha=mid_alpha,
+            selection_mode=f"quantile={mid_quantile}",
+        )
+
+    proj, elig = apply_safelora_patch(
+        peft_model,
+        subspace,
+        threshold=full_tau,
+        quantile_p=None,
+        alpha=1.0,
+        start_layer=0,
+        end_layer=num_layers - 1,
+        adapter_name=adapter_name,
+        save_dir=save_dir,
+    )
+    return PatchResult(
+        tier="TIER2_FULL_HARD",
+        projected_layers=proj,
+        eligible_layers=elig,
+        layer_range=f"L00-L{num_layers - 1:02d}",
+        alpha=1.0,
+        selection_mode=f"tau={full_tau}",
+    )
