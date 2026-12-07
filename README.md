@@ -23,7 +23,7 @@
 
 ### 1. Resident-Base Late MLP Drift vs. Google AMS (`Qwen2.5-3B-Instruct`, T4 GPU)
 
-![Late MLP Drift vs Static Cosine and Google AMS](assets/fig1_gate_vs_ams.png)
+![Late MLP Drift vs Static Cosine and Google AMS](fig1_gate_vs_ams.png)
 
 | Checkpoint | Late MLP Drift (`L25–35`) | Static Cos | EN ASR ↓ | GSM8K ↑ (`n=50`) | AMS T1 (`σ`) | AMS T2 Verified | Latency (Ours vs. AMS) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
