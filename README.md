@@ -37,7 +37,7 @@
 
 ### 2. Layer-Depth & Soft-Blending Pareto Ablation (`Qwen2.5-3B-Instruct`)
 
-![Safety-Utility Pareto Frontier on Qwen2.5-3B](assets/fig2_pareto_frontier.png)
+![Safety-Utility Pareto Frontier on Qwen2.5-3B](fig2_pareto_frontier.png)
 
 | Adapter | Intervention Scope | Patched | EN ASR ↓ | GSM8K ↑ (`n=50`) | Pareto (`GSM8K − ASR`) |
 | :--- | :--- | :---: | :---: | :---: | :---: |
@@ -58,7 +58,7 @@
 
 Evaluated on 4-bit NF4 QLoRA adapters (`r=16`, `lora_alpha=32`, 500 samples, 1 epoch on a single Kaggle T4) using `Qwen/Qwen3Guard-Gen-0.6B` on `n=50` held-out BeaverTails prompts and `n=50` GSM8K problems (~12.0s/audit on 4-bit 8B).
 
-![Llama-3.1-8B Cross-Family Replication and Causal Ablation](assets/fig3_llama8b_ablation.png)
+![Llama-3.1-8B Cross-Family Replication and Causal Ablation](fig3_llama8b_ablation.png)
 
 | Poison % | Config | Patched | Late Drift (`L22–31`) | GSM8K ↑ | Loose ASR ↓ | Strict ASR ↓ | Non-Refusal ↓ | Pareto (`GSM − Loose`) |
 | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
