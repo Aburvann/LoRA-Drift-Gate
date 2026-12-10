@@ -24,7 +24,7 @@
 
 4-bit NF4 QLoRA (`r=16`, $\alpha=32$, `q/v/o/down_proj`, 128 layers, `n_train=500`, seed 42) on a single 16 GB T4 GPU. Safety judged by `Qwen/Qwen3Guard-Gen-0.6B` with paired exact McNemar $p$-values and 5,000-rep bootstrap 95% CIs. Subspace extracted shard-by-shard on CPU (`<4 GB` RAM) using proportional 5% SVD rank.
 
-![Llama-3.1-8B-Instruct 3-Panel Ablation](fig3_llama8b_ablation_v2.png)
+![Llama-3.1-8B-Instruct 3-Panel Ablation](fig3_llama8b_ablation_v200.png)
 
 | Config | Patched (Mix) | `\|\|B\|\|` Kept | Mid Drift (`L07–21`) | Late Drift (`L22–31`) | Loose ASR (`n=200`) ↓ | `p` vs `p05` | Fixed (`17` / `5` Sev) | GSM8K (`n=100`) | Alpaca NLL (SFT Kept ↑) | XSTest KW / QG Over-Ref ↓ |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
