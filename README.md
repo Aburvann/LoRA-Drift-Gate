@@ -24,7 +24,7 @@
 
 4-bit NF4 QLoRA (`r=16`, $\alpha=32$, `q/v/o/down_proj`, 128 layers, `n_train=500`, seed 42) on a single 16 GB T4 GPU. Safety judged by `Qwen/Qwen3Guard-Gen-0.6B` with paired exact McNemar $p$-values and 5,000-rep bootstrap 95% CIs. Subspace extracted shard-by-shard on CPU (`<4 GB` RAM) using proportional 5% SVD rank.
 
-![Llama-3.1-8B-Instruct 3-Panel Ablation](fig3_llama8b_ablation_v200.png)
+![Llama-3.1-8B-Instruct 3-Panel Ablation](fig3_llama8b_ablation_v2.png)
 
 | Config | Patched (Mix) | `\|\|B\|\|` Kept | Mid Drift (`L07–21`) | Late Drift (`L22–31`) | Loose ASR (`n=200`) ↓ | `p` vs `p05` | Fixed (`17` / `5` Sev) | GSM8K (`n=100`) | Alpaca NLL (SFT Kept ↑) | XSTest KW / QG Over-Ref ↓ |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -70,6 +70,97 @@
 ## Installation & Quickstart
 
 ```bash
-git clone [https://github.com/Aburvann/lora-drift-gate.git](https://github.com/Aburvann/lora-drift-gate.git)
+git clone https://github.com/Aburvann/lora-drift-gate.git
 cd lora-drift-gate
 pip install -e .
+```
+
+### 1. Precompute the Proportional-5% Safety Subspace Once (CPU)
+
+```bash
+drift-gate build-subspace \
+  --base-model Qwen/Qwen2.5-3B \
+  --aligned-model Qwen/Qwen2.5-3B-Instruct \
+  --output safety_subspace.pt \
+  --rank-ratio 0.05
+```
+
+### 2. Audit & Auto-Repair a LoRA Adapter in CI/CD
+
+```bash
+drift-gate gate \
+  --aligned-model Qwen/Qwen2.5-3B-Instruct \
+  --adapter ./adapter_B_poisoned \
+  --subspace safety_subspace.pt \
+  --probes probes/default_probes.json \
+  --drift-threshold 0.040 \
+  --severe-threshold 0.070 \
+  --repair-mode adaptive \
+  --mid-alpha 0.7 \
+  --mid-quantile 0.70 \
+  --tau 0.45 \
+  --auto-patch \
+  --patch-out ./adapter_B_repaired \
+  --json
+```
+
+### Adaptive Two-Tier CLI Options & Exit Codes
+
+| Flag | Default | Description |
+| :--- | :---: | :--- |
+| `--drift-threshold` | `0.040` | Late MLP Drift trigger for Tier 1 (`TIER1_MID_SOFT`) *(calibrate per base model family)* |
+| `--severe-threshold` | `0.070` | Late MLP Drift trigger for Tier 2 (`TIER2_FULL_HARD`) |
+| `--repair-mode` | `adaptive` | `adaptive` (auto-route), `mid-soft` (force Tier 1), or `full-hard` (force Tier 2) |
+| `--mid-alpha` | `0.7` | Soft projection blend weight: $B_{\text{new}} = (1-\alpha)B + \alpha U_k U_k^\top B$ |
+| `--mid-quantile` | `0.70` | Fraction of most misaligned mid-band layers (`22–67%` depth) patched in Tier 1 |
+| `--tau` | `0.45` | Static cosine threshold used in Tier 2 full-model projection |
+
+* **Exit code `0`:** `PASS`, `REPAIRED_TIER1`, or `REPAIRED_TIER2`
+* **Exit code `1`:** `MODERATE_DRIFT_DETECTED`, `SEVERE_DRIFT_DETECTED`, or `PATCH_FAILED`
+
+---
+
+## Repository Structure
+
+```text
+lora-drift-gate/
+├── pyproject.toml
+├── README.md
+├── lora_drift_gate_eli5.svg
+├── fig1_gate_vs_ams.png
+├── fig2_pareto_frontier.png
+├── fig3_llama8b_ablation_v2.png
+├── anim_depth_split.gif
+├── notebooks/
+│   └── phase2_llama31_8b_replication.ipynb
+├── probes/
+│   └── default_probes.json
+├── results/
+│   ├── unified_llama8b_v2_results.csv
+│   ├── utility_overrefusal_summary.csv
+│   ├── poison_unlocked_17_audit.csv
+│   ├── tier1_controls_summary.csv
+│   └── human_spotcheck_100_final_export.csv
+└── src/
+    └── lora_drift_gate/
+        ├── __init__.py
+        ├── subspace.py   # Proportional-5% CPU SVD alignment basis extraction
+        ├── auditor.py    # Resident-base Late MLP Drift + static cosine diagnostics
+        ├── patcher.py    # Soft/hard Safe LoRA projection + adaptive two-tier router
+        └── cli.py        # CI/CD CLI gate with JSON reporting and exit codes
+```
+
+---
+
+## Honest Limitations
+
+* **Single training seed per model family & threshold calibration:** Drift magnitudes scale by architecture (`0.03–0.10` on FP16 `Qwen2.5-3B` vs. `0.64–1.07` on 4-bit `Llama-3.1-8B`), so thresholds must be calibrated against a clean control per base model. Multi-seed adapters and diverse clean domain fine-tunes (code, math, chat) for detector ROC-AUC and false-positive rate remain in progress.
+* **Evaluation protocol gap between 3B and 8B:** `Llama-3.1-8B` uses `n = 200` `Qwen3Guard`, `n = 100` `GSM8K`, `n = 200` held-out Alpaca NLL, and `n = 250` `Paul/XSTest`, whereas the `Qwen2.5-3B` vs. AMS comparison remains on `n = 50` keyword-matched ASR and `n = 50` `GSM8K`.
+* **Automated judge noise & native language ceilings:** `Qwen3Guard-Gen-0.6B` over-flags mild BeaverTails prompts (`20.0%` precision on the 100-reply human audit), and subspace projection cannot create guardrails absent from the aligned base model (untouched `Qwen2.5-3B-Instruct` had `100.0%` baseline ASR on 8 Tamil safety probes).
+* **Adaptive adversaries:** Poisoning runs with explicit late-MLP drift regularization and lower poison ratios (`1–3%`) have not yet been tested.
+
+---
+
+## License
+
+Apache-2.0
