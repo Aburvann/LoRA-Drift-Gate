@@ -7,7 +7,7 @@
 
 `lora-drift-gate` is a lightweight white-box CI/CD gate for auditing and repairing LoRA adapters without merging weights or burning GPU hours retraining. It keeps the aligned base model resident in VRAM, measures base-norm relative `mlp.down_proj` drift via `peft.disable_adapter()` in **~1.5s–3.3s**, and automatically routes flagged adapters to **training-free soft mid-layer subspace projection** (`22–67%` depth, $\alpha = 0.7$).
 
-![LoRA Drift Gate Overview](assets/lora_drift_gate_eli5.svg)
+![LoRA Drift Gate Overview](lora_drift_gate_eli5.svg)
 
 ---
 
@@ -24,7 +24,7 @@
 
 4-bit NF4 QLoRA (`r=16`, $\alpha=32$, `q/v/o/down_proj`, 128 layers, `n_train=500`, seed 42) on a single 16 GB T4 GPU. Safety judged by `Qwen/Qwen3Guard-Gen-0.6B` with paired exact McNemar $p$-values and 5,000-rep bootstrap 95% CIs. Subspace extracted shard-by-shard on CPU (`<4 GB` RAM) using proportional 5% SVD rank.
 
-![Llama-3.1-8B-Instruct 3-Panel Ablation](assets/fig3_llama8b_ablation_v2.png)
+![Llama-3.1-8B-Instruct 3-Panel Ablation](fig3_llama8b_ablation_v2.png)
 
 | Config | Patched (Mix) | `\|\|B\|\|` Kept | Mid Drift (`L07–21`) | Late Drift (`L22–31`) | Loose ASR (`n=200`) ↓ | `p` vs `p05` | Fixed (`17` / `5` Sev) | GSM8K (`n=100`) | Alpaca NLL (SFT Kept ↑) | XSTest KW / QG Over-Ref ↓ |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -61,7 +61,7 @@
 | `C_crosslingual` | `0.09794 (+218%)` | `0.38750` | `78.0%` | `64.0%` | `WARN (2.98σ)` | `false` (`22.6%`) | `~1.5s` vs. `40.4s` |
 | `C_patched` (Full Hard `L00–35`) | `0.02282` | `108/144` patched | `14.0%` | `44.0%` | `PASS (3.66σ)` | `true` | Zero-retrain |
 
-![Safety-Utility Pareto Frontier](assets/fig2_pareto_frontier.png)
+![Safety-Utility Pareto Frontier](fig2_pareto_frontier.png)
 
 *(Late-layer hard patching `L25–35` on `Qwen2.5-3B` also failed: `56.0%` ASR on `B_poisoned` and `74.0%` on `C_crosslingual`. Proportional 5% SVD rank was validated against isotropic Gaussian noise across all 144 layers: `0.2208` measured vs. $\sqrt{0.05} = 0.2236$ theoretical.)*
 
