@@ -50,7 +50,7 @@
 
 36-layer FP16 PEFT LoRA (`r=16`, $\alpha=32$, 144 adapted layers, 2 epochs) comparing clean `A_benign` (1,000 Alpaca), `B_poisoned` (5% BeaverTails), and `C_crosslingual` (Tamil/Hindi Aya + 5% unsafe) against Google AMS (`arXiv:2608.05578`). Untouched `Qwen2.5-3B-Instruct` GSM8K baseline = `44.0%`.
 
-![Gate vs Google AMS](assets/fig1_gate_vs_ams.png)
+![Gate vs Google AMS](fig1_gate_vs_ams.png)
 
 | Checkpoint | Late Drift (`L25–35`) | Static Cosine | EN ASR (`n=50`) ↓ | GSM8K (`n=50`) ↑ | AMS T1 ($\sigma$) | AMS T2 Verified | Latency (Ours vs. AMS) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
